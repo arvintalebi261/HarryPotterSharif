@@ -1,0 +1,69 @@
+class_name GameEnums
+extends RefCounted
+
+enum House {
+	GRYFFINDOR,
+	SLYTHERIN,
+	RAVENCLAW,
+	HUFFLEPUFF
+}
+
+enum CardType {
+	HEALER,
+	DUELIST,
+	DAMAGE_DEALER,
+	SUPREME_WIZARD
+}
+
+enum SpellType {
+	PROTEGO,
+	EXPELLIARMUS,
+	CRUCIO,
+	AVADA_KEDAVRA
+}
+
+enum RoundSpellTargetType {
+	SINGLE_ENEMY,
+	SINGLE_ALLY,
+	ALL_ENEMIES,
+	ALL_ALLIES
+}
+
+enum RoundSpellType {
+	IMPERIO,
+	STUPEFY,
+	LOCOMOTOR_MORTIS,
+	PETRIFICUS_TOTALUS,
+	INCENDIO,
+	PARTIS_TEMPORUS,
+	LEGILIMENS,
+	PROTEGO_MAXIMA,
+	SALVIO_HEXIA,
+	AGUAMENTI,
+	ACCIO,
+	MORSMORDRE,
+	SECTUMSEMPRA,
+	PIERTOTUM_LOCOMOTOR,
+	LUMOS,
+	LUMOS_MAXIMA,
+	NOX
+}
+
+enum ActionOutcome {
+	SUCCESS,
+	DODGED,
+	BLOCKED_BY_PROTEGO,
+	TARGET_DEAD,
+	NOT_ENOUGH_RESOURCES,
+	DISARMED_OR_ALREADY_ACTED,
+	INVALID_TARGET,
+	ROUND_SPELL_ALREADY_USED
+}
+
+static func house_name(h: int) -> String:
+	match h:
+		House.GRYFFINDOR: return "Gryffindor"
+		House.SLYTHERIN: return "Slytherin"
+		House.RAVENCLAW: return "Ravenclaw"
+		House.HUFFLEPUFF: return "Hufflepuff"
+		_: return "Neutral"
