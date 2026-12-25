@@ -3,6 +3,150 @@ extends Control
 
 signal match_ready_to_start(starting_player_index: int)
 
+class GoldenVinesOverlay extends Control:
+	var growth: float = 0.0:
+		set(value):
+			growth = clampf(value, 0.0, 1.0)
+			queue_redraw()
+	var target_rect: Rect2 = Rect2(72, 340, 340, 92)
+
+	func _cubic_bezier(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
+		var u = 1.0 - t
+		return u * u * u * p0 + 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t * p3
+
+	func _cubic_bezier_tangent(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
+		var u = 1.0 - t
+		return 3.0 * u * u * (p1 - p0) + 6.0 * u * t * (p2 - p1) + 3.0 * t * t * (p3 - p2)
+
+	func _draw() -> void:
+		if growth <= 0.001:
+			return
+		var r = target_rect
+		var x0 = r.position.x
+		var y0 = r.position.y
+		var w = r.size.x
+		var h = r.size.y
+
+		var curves = [
+			[
+				Vector2(x0 - 22, y0 + h + 14),
+				Vector2(x0 + w * 0.05, y0 + h * 0.15),
+				Vector2(x0 + w * 0.35, y0 - 26),
+				Vector2(x0 + w * 0.68, y0 + 6)
+			],
+			[
+				Vector2(x0 + w + 22, y0 - 12),
+				Vector2(x0 + w * 0.94, y0 + h * 0.85),
+				Vector2(x0 + w * 0.62, y0 + h + 28),
+				Vector2(x0 + w * 0.28, y0 + h - 4)
+			],
+			[
+				Vector2(x0 - 14, y0 + h * 0.35),
+				Vector2(x0 + w * 0.12, y0 + h + 22),
+				Vector2(x0 + w * 0.38, y0 + h * 0.92),
+				Vector2(x0 + w * 0.52, y0 + h + 14)
+			],
+			[
+				Vector2(x0 + w + 14, y0 + h * 0.65),
+				Vector2(x0 + w * 0.86, y0 - 22),
+				Vector2(x0 + w * 0.60, y0 - 14),
+				Vector2(x0 + w * 0.44, y0 - 18)
+			]
+		]
+
+		var gold_glow = Color(1.0, 0.84, 0.22, 0.26 * minf(growth * 1.5, 1.0))
+		var gold_dark = Color(0.76, 0.54, 0.08, 0.96)
+		var gold_main = Color(1.0, 0.84, 0.26, 0.98)
+		var gold_bright = Color(1.0, 0.97, 0.68, 0.98)
+
+		for c_idx in range(curves.size()):
+			var c: Array = curves[c_idx]
+			var p0: Vector2 = c[0]
+			var p1: Vector2 = c[1]
+			var p2: Vector2 = c[2]
+			var p3: Vector2 = c[3]
+
+			var steps = 42
+			var max_step = int(floor(growth * float(steps)))
+			var frac = growth * float(steps) - float(max_step)
+
+			var pts: PackedVector2Array = PackedVector2Array()
+			for s in range(max_step + 1):
+				var t = float(s) / float(steps)
+				pts.append(_cubic_bezier(p0, p1, p2, p3, t))
+			if max_step < steps and frac > 0.001:
+				var t_tip = (float(max_step) + frac) / float(steps)
+				pts.append(_cubic_bezier(p0, p1, p2, p3, t_tip))
+
+			if pts.size() >= 2:
+				for i in range(pts.size() - 1):
+					var prog = float(i) / float(steps)
+					var taper = clampf(1.0 - prog * 0.72, 0.25, 1.0)
+					draw_line(pts[i], pts[i + 1], gold_glow, 9.5 * taper, true)
+					draw_line(pts[i], pts[i + 1], gold_dark, 4.6 * taper, true)
+					draw_line(pts[i], pts[i + 1], gold_main, 2.8 * taper, true)
+					draw_line(pts[i], pts[i + 1], gold_bright, 1.1 * taper, true)
+
+				var leaf_anchors = [0.22, 0.38, 0.55, 0.72, 0.88]
+				for l_idx in range(leaf_anchors.size()):
+					var lt: float = leaf_anchors[l_idx]
+					if growth > lt:
+						var l_grow = clampf((growth - lt) / 0.14, 0.0, 1.0)
+						var pos = _cubic_bezier(p0, p1, p2, p3, lt)
+						var tang = _cubic_bezier_tangent(p0, p1, p2, p3, lt).normalized()
+						var perp = Vector2(-tang.y, tang.x)
+						var side = 1.0 if ((l_idx + c_idx) % 2 == 0) else -1.0
+						var leaf_dir = (tang * 0.42 + perp * side * 0.90).normalized()
+						var leaf_len = (22.0 - float(l_idx) * 2.2) * l_grow
+						_draw_botanical_leaf(pos, leaf_dir, leaf_len, gold_dark, gold_main, gold_bright)
+						if l_idx % 2 == 1:
+							var bud_dir = (tang * 0.65 - perp * side * 0.75).normalized()
+							_draw_botanical_leaf(pos, bud_dir, leaf_len * 0.65, gold_dark, gold_main, gold_bright)
+
+				var tip_pos = pts[pts.size() - 1]
+				var tip_t = clampf(growth, 0.01, 1.0)
+				var tip_dir = _cubic_bezier_tangent(p0, p1, p2, p3, tip_t).normalized()
+				_draw_curling_tendril(tip_pos, tip_dir, 10.0 * minf(growth * 1.4, 1.0), 1.0 if (c_idx % 2 == 0) else -1.0, gold_main, gold_bright)
+
+	func _draw_botanical_leaf(origin: Vector2, dir: Vector2, length: float, dark_c: Color, main_c: Color, bright_c: Color) -> void:
+		if length < 2.0:
+			return
+		var d = dir.normalized()
+		var p = Vector2(-d.y, d.x)
+		var tip = origin + d * length
+		var w = length * 0.34
+		var left_c1 = origin + d * (length * 0.30) + p * w
+		var left_c2 = origin + d * (length * 0.72) + p * (w * 0.72)
+		var right_c1 = origin + d * (length * 0.30) - p * w
+		var right_c2 = origin + d * (length * 0.72) - p * (w * 0.72)
+
+		var poly = PackedVector2Array()
+		var segs = 10
+		for i in range(segs + 1):
+			var t = float(i) / float(segs)
+			poly.append(_cubic_bezier(origin, left_c1, left_c2, tip, t))
+		for i in range(segs, -1, -1):
+			var t = float(i) / float(segs)
+			poly.append(_cubic_bezier(origin, right_c1, right_c2, tip, t))
+
+		draw_colored_polygon(poly, main_c)
+		draw_polyline(poly, dark_c, 1.2, true)
+		draw_line(origin, origin + d * (length * 0.86), bright_c, 1.3, true)
+
+	func _draw_curling_tendril(origin: Vector2, dir: Vector2, radius: float, side: float, main_c: Color, bright_c: Color) -> void:
+		if radius < 1.5:
+			return
+		var pts = PackedVector2Array()
+		var base_angle = dir.angle()
+		for i in range(14):
+			var t = float(i) / 13.0
+			var ang = base_angle + side * t * 4.4
+			var rad = radius * (1.0 - t * 0.68)
+			pts.append(origin + Vector2(cos(ang), sin(ang)) * rad * t)
+		if pts.size() >= 2:
+			draw_polyline(pts, main_c, 2.0, true)
+			draw_polyline(pts, bright_c, 0.9, true)
+
 static var _soft_particle_tex: GradientTexture2D = null
 static var _shaders: Dictionary = {}
 
@@ -13,18 +157,24 @@ var _rules_layer: Control
 var _loading_layer: Control
 var _fade_black_rect: ColorRect
 
-var _showcase_aura_rect: ColorRect
-var _showcase_aura_mat: ShaderMaterial
-var _showcase_card_frame: PanelContainer
-var _showcase_card_border: StyleBoxFlat
-var _showcase_portrait: TextureRect
-var _card_morph_mat: ShaderMaterial
-var _showcase_white_flash: ColorRect
-var _showcase_info_content: VBoxContainer
-var _showcase_name_label: Label
-var _showcase_house_type_label: Label
-var _showcase_stats_label: Label
-var _showcase_timer: Timer
+var _deck_viewport: Control
+var _deck_columns: Array = [[], []]
+var _deck_card_size: Vector2 = Vector2(228, 382)
+var _deck_gap_x: float = 28.0
+var _deck_gap_y: float = 34.0
+var _deck_scroll_speed: float = 36.0
+var _deck_initialized: bool = false
+var _next_card_index: int = 0
+
+var _ambient_dust: CPUParticles2D
+var _mood_overlay_rect: ColorRect
+var _house_fx_rect: ColorRect
+var _house_fx_mat: ShaderMaterial
+var _house_fx_particles: CPUParticles2D
+var _golden_vines: GoldenVinesOverlay
+var _house_fx_tween: Tween
+var _title_label: Label
+var _match_wrapper: Control
 
 var _loading_shader_rect: ColorRect
 var _loading_shader_mat: ShaderMaterial
@@ -34,7 +184,6 @@ var _match_vs_label: Label
 var _loading_particles: CPUParticles2D
 
 var _shuffled_cards: Array = []
-var _showcase_index: int = 0
 var _is_transitioning_to_match: bool = false
 
 static func _get_shader(key: String) -> Shader:
@@ -51,7 +200,6 @@ void fragment() {
     vec2 uv = UV;
     float d = length((uv - 0.5) * vec2(1.15, 1.0));
     if (has_bg_texture > 0.5) {
-        // Gentle dark cinematic vignette & left-side readability shadow
         float vig = smoothstep(0.32, 0.98, d) * 0.55;
         float left_shade = smoothstep(0.55, 0.0, uv.x) * 0.30;
         COLOR = vec4(0.02, 0.025, 0.05, clamp(vig + left_shade, 0.0, 0.72));
@@ -63,40 +211,68 @@ void fragment() {
     }
 }
 """
-		"match_aura":
+		"swirling_mist":
 			sh.code = """
 shader_type canvas_item;
-uniform vec4 primary_color : source_color = vec4(1.0, 0.80, 0.28, 1.0);
-uniform vec4 secondary_color : source_color = vec4(0.58, 0.30, 1.0, 1.0);
-uniform float intensity : hint_range(0.0, 1.5) = 1.0;
+uniform vec4 mist_color_a : source_color = vec4(0.72, 0.85, 1.0, 1.0);
+uniform vec4 mist_color_b : source_color = vec4(0.42, 0.48, 0.88, 1.0);
+uniform float density : hint_range(0.0, 2.0) = 0.95;
+uniform float speed : hint_range(0.1, 3.0) = 0.65;
+uniform float swirl_scale : hint_range(1.0, 8.0) = 3.0;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+
+float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 m = mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80));
+    for (int i = 0; i < 4; i++) {
+        v += a * noise(p);
+        p = m * p * 2.02;
+        a *= 0.5;
+    }
+    return v;
+}
 
 void fragment() {
     vec2 uv = UV;
-    vec2 c = (uv - 0.5) * 2.0;
-    float t = TIME * 1.7;
+    float t = TIME * speed;
 
-    // Guaranteed zero-alpha boundary falloff so the aura NEVER clips at the rect edge
-    float edge_x = smoothstep(0.0, 0.24, uv.x) * smoothstep(1.0, 0.76, uv.x);
-    float edge_y = smoothstep(0.0, 0.26, uv.y) * smoothstep(1.0, 0.74, uv.y);
-    float bounds_fade = edge_x * edge_y;
+    vec2 p = (uv - 0.5) * swirl_scale;
+    vec2 q = vec2(
+        fbm(p + vec2(t * 0.30, -t * 0.22)),
+        fbm(p + vec2(-t * 0.24, t * 0.28) + vec2(4.2, 1.7))
+    );
+    vec2 r = vec2(
+        fbm(p + 2.6 * q + vec2(1.7, 9.2) + t * 0.18),
+        fbm(p + 2.6 * q + vec2(8.3, 2.8) - t * 0.16)
+    );
+    float f = fbm(p + 2.4 * r);
 
-    // Smooth rounded-rectangle SDF sized inside the padded canvas
-    vec2 q = abs(c) - vec2(0.54, 0.36);
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.08;
+    float wisp = smoothstep(0.20, 0.78, f);
+    float curl = smoothstep(0.28, 0.82, length(q - 0.5) * 2.1);
 
-    float angle = atan(c.y, c.x);
-    float wisp1 = 0.5 + 0.5 * sin(angle * 3.0 - t * 1.3 + d * 6.0);
-    float wisp2 = 0.5 + 0.5 * cos(angle * 5.0 + t * 1.8 - d * 4.0);
-    float shimmer = 0.5 + 0.5 * sin(angle * 8.0 - t * 2.2);
+    vec2 centered = (uv - 0.5) * 2.0;
+    float radial = 1.0 - smoothstep(0.15, 0.98, length(centered));
+    float edge_x = smoothstep(0.0, 0.26, uv.x) * smoothstep(1.0, 0.74, uv.x);
+    float edge_y = smoothstep(0.0, 0.22, uv.y) * smoothstep(1.0, 0.78, uv.y);
+    float soft_mask = radial * edge_x * edge_y;
 
-    float soft_glow = exp(-max(0.0, d) * 6.8) * (0.55 + 0.45 * wisp1);
-    float outer_wisp = exp(-max(0.0, d - 0.05) * 10.5) * wisp2 * 0.65;
-    float energy_rim = smoothstep(0.08, 0.0, abs(d - 0.015 * sin(angle * 4.0 + t))) * (0.55 + 0.45 * shimmer);
-
-    vec3 col = mix(primary_color.rgb, secondary_color.rgb, wisp1 * 0.75);
-    col = mix(col, vec3(1.0, 0.97, 0.85), energy_rim * 0.55);
-
-    float alpha = clamp((soft_glow * 0.58 + outer_wisp * 0.45 + energy_rim * 0.65) * intensity * bounds_fade, 0.0, 0.92);
+    vec3 col = mix(mist_color_b.rgb, mist_color_a.rgb, clamp(wisp * 0.75 + curl * 0.38, 0.0, 1.0));
+    float alpha = clamp((wisp * 0.78 + curl * 0.32) * density * soft_mask, 0.0, 0.92);
     COLOR = vec4(col, alpha);
 }
 """
@@ -114,16 +290,13 @@ void fragment() {
     vec3 bot_col = vec3(0.04, 0.04, 0.10);
     vec3 col = mix(top_col, bot_col, uv.y);
 
-    // Breathing inner arcane glow
     float center = exp(-length((uv - 0.5) * vec2(1.4, 2.0)) * 2.2);
     col += accent_color.rgb * center * 0.28 * magic_strength * (0.7 + 0.3 * sin(t * 1.5));
 
-    // Moving diagonal magical sheen
     float diag = uv.x * 0.7 + uv.y * 0.5;
     float sheen = smoothstep(0.16, 0.0, abs(diag - fract(t * 0.22) * 1.7)) * 0.24 * magic_strength;
     col += mix(accent_color.rgb, vec3(1.0), 0.5) * sheen;
 
-    // Inner glowing rim
     float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     float rim = exp(-edge * 22.0) * 0.45 * magic_strength;
     col += accent_color.rgb * rim;
@@ -131,53 +304,226 @@ void fragment() {
     COLOR = vec4(col, 0.94);
 }
 """
-		"showcase_aura":
+		"glass_vase_back":
 			sh.code = """
 shader_type canvas_item;
-uniform vec4 house_color : source_color = vec4(0.95, 0.28, 0.22, 1.0);
-uniform float white_surge : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_linear_mipmap;
+uniform float hover_amount : hint_range(0.0, 1.0) = 0.0;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
 
 void fragment() {
     vec2 uv = UV;
-    vec2 c = (uv - 0.5) * 2.0;
-    float t = TIME * 1.6;
+    float ripple_x = noise(uv * vec2(6.0, 14.0)) - 0.5;
+    float ripple_y = noise(uv * vec2(6.0, 14.0) + vec2(5.2, 1.3)) - 0.5;
 
-    // Guaranteed zero-alpha boundary falloff so the card aura NEVER clips
-    float edge_x = smoothstep(0.0, 0.22, uv.x) * smoothstep(1.0, 0.78, uv.x);
-    float edge_y = smoothstep(0.0, 0.20, uv.y) * smoothstep(1.0, 0.80, uv.y);
-    float bounds_fade = edge_x * edge_y;
+    float left_wall = smoothstep(0.085, 0.0, uv.x);
+    float right_wall = smoothstep(0.085, 0.0, 1.0 - uv.x);
+    float bot_wall = smoothstep(0.075, 0.0, 1.0 - uv.y);
+    float top_wall = smoothstep(0.035, 0.0, uv.y);
+    float wall_thickness = clamp(left_wall + right_wall + bot_wall * 1.15 + top_wall * 0.6, 0.0, 1.0);
 
-    // Smooth rounded-rectangle SDF matched to the inner 330x440 card
-    vec2 q = abs(c) - vec2(0.58, 0.64);
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.06;
+    vec2 refract_offset = vec2(ripple_x, ripple_y) * SCREEN_PIXEL_SIZE * (6.0 + wall_thickness * 22.0);
+    refract_offset.x += (left_wall - right_wall) * SCREEN_PIXEL_SIZE.x * 16.0;
+    refract_offset.y -= bot_wall * SCREEN_PIXEL_SIZE.y * 14.0;
 
-    float angle = atan(c.y, c.x);
-    float w1 = 0.5 + 0.5 * sin(angle * 4.0 - t * 1.4 + d * 7.0);
-    float w2 = 0.5 + 0.5 * cos(angle * 6.0 + t * 1.9 - d * 5.0);
-    float shimmer = 0.5 + 0.5 * sin(angle * 9.0 + t * 2.4);
+    vec3 bg = texture(SCREEN_TEXTURE, SCREEN_UV + refract_offset).rgb;
 
-    float soft_halo = exp(-max(0.0, d) * 6.5) * (0.55 + 0.45 * w1);
-    float flowing_wisp = exp(-max(0.0, d - 0.04) * 11.0) * w2 * 0.65;
-    float rim_light = smoothstep(0.075, 0.0, abs(d - 0.015 * sin(angle * 5.0 - t))) * (0.55 + 0.45 * shimmer);
+    float dark_refract = (smoothstep(0.042, 0.018, uv.x) * smoothstep(0.0, 0.018, uv.x)
+                        + smoothstep(0.042, 0.018, 1.0 - uv.x) * smoothstep(0.0, 0.018, 1.0 - uv.x)
+                        + smoothstep(0.048, 0.018, 1.0 - uv.y) * smoothstep(0.0, 0.018, 1.0 - uv.y));
+    float bright_caustic = (smoothstep(0.016, 0.0, abs(uv.x - 0.052))
+                          + smoothstep(0.016, 0.0, abs(1.0 - uv.x - 0.052))
+                          + smoothstep(0.018, 0.0, abs(1.0 - uv.y - 0.045))) * (0.45 + 0.55 * noise(uv * 18.0));
 
-    vec3 base_col = mix(house_color.rgb, vec3(1.0, 0.98, 0.92), clamp(white_surge * 0.95 + rim_light * 0.35, 0.0, 1.0));
-    float surge_boost = 1.0 + white_surge * 0.85;
-    float alpha = clamp((soft_halo * 0.62 + flowing_wisp * 0.45 + rim_light * 0.60) * surge_boost * bounds_fade, 0.0, 0.96);
+    vec3 col = mix(bg, vec3(0.95, 0.98, 1.0), 0.14 + wall_thickness * 0.22 + hover_amount * 0.08);
+    col -= vec3(0.22, 0.24, 0.28) * dark_refract * 0.72;
+    col += vec3(1.0, 1.0, 1.0) * (bright_caustic * 0.42 + top_wall * 0.35);
 
-    COLOR = vec4(base_col, alpha);
+    COLOR = vec4(col, 0.92);
 }
 """
-		"card_morph":
+		"glass_vase_front":
 			sh.code = """
 shader_type canvas_item;
-uniform float white_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float hover_amount : hint_range(0.0, 1.0) = 0.0;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
 
 void fragment() {
-    vec4 tex = texture(TEXTURE, UV);
-    // Smooth radiant bloom into pure unrecognizable white light
-    float glow = smoothstep(0.0, 1.0, white_amount);
-    vec3 col = mix(tex.rgb, vec3(1.0, 1.0, 1.0), glow);
-    COLOR = vec4(col, tex.a);
+    vec2 uv = UV;
+    float t = TIME * 0.5;
+    float n = noise(uv * vec2(7.0, 16.0));
+
+    float left_spec = smoothstep(0.032, 0.0, abs(uv.x - 0.025)) * (0.35 + 0.65 * n);
+    float right_spec = smoothstep(0.032, 0.0, abs(1.0 - uv.x - 0.025)) * (0.35 + 0.65 * n);
+    float bot_spec = smoothstep(0.035, 0.0, abs(1.0 - uv.y - 0.025)) * (0.4 + 0.6 * n);
+    float top_rim = smoothstep(0.018, 0.0, uv.y) * 0.55;
+
+    float diag = uv.x * 0.72 + uv.y * 0.45;
+    float ripple_sheen = smoothstep(0.14, 0.0, abs(diag - 0.35 + (n - 0.5) * 0.08)) * 0.11;
+    float sweep = smoothstep(0.07, 0.0, abs(diag - fract(t * 0.18) * 1.85)) * (0.08 + hover_amount * 0.16);
+
+    float a = clamp(left_spec * 0.42 + right_spec * 0.42 + bot_spec * 0.48 + top_rim * 0.6 + ripple_sheen + sweep, 0.0, 0.68);
+    COLOR = vec4(0.96, 0.99, 1.0, a);
+}
+"""
+		"house_spell_fx":
+			sh.code = """
+shader_type canvas_item;
+uniform vec2 origin_uv = vec2(0.75, 0.5);
+uniform float progress : hint_range(0.0, 1.0) = 0.0;
+uniform float intensity : hint_range(0.0, 1.5) = 0.0;
+uniform int house_id = 0;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+
+float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+    for (int i = 0; i < 5; i++) {
+        v += a * noise(p);
+        p = rot * p * 2.04;
+        a *= 0.5;
+    }
+    return v;
+}
+
+void fragment() {
+    if (intensity <= 0.001) {
+        COLOR = vec4(0.0);
+    } else {
+        vec2 uv = UV;
+        vec2 res = 1.0 / SCREEN_PIXEL_SIZE;
+        float aspect = res.x / max(res.y, 1.0);
+        vec2 p_center = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);
+        vec2 p_orig = vec2((uv.x - origin_uv.x) * aspect, uv.y - origin_uv.y);
+        float t = TIME * 3.8;
+
+        if (house_id == 0) {
+            float gather = smoothstep(0.45, 0.96, progress);
+            float r = length(p_center);
+            float a = atan(p_center.y, p_center.x);
+
+            vec2 rise_uv = vec2(uv.x * 6.0, uv.y * 4.2 + t * 1.4);
+            float q1 = fbm(rise_uv);
+            float q2 = fbm(rise_uv + vec2(q1 * 1.8, -t * 0.8));
+            float full_fire = smoothstep(0.22, 0.78, q2 + (1.0 - uv.y) * 0.35);
+
+            float vortex_a = a + (6.5 / (r + 0.14)) * (0.4 + gather * 1.1) - t * (1.8 + gather * 2.2);
+            vec2 swirl_uv = vec2(cos(vortex_a) * r * 6.0, sin(vortex_a) * r * 6.0 + t * 1.5);
+            float vortex_n = fbm(swirl_uv + vec2(0.0, -t * 1.1));
+            float arms = 0.5 + 0.5 * sin(vortex_a * 4.0 + vortex_n * 4.0);
+            float tornado = smoothstep(0.18, 0.82, vortex_n * 0.85 + arms * 0.55) * exp(-r * (1.8 + gather * 5.2));
+
+            float spread_mask = smoothstep(progress * 2.6, progress * 2.6 - 0.5, length(p_orig));
+            float f_val = mix(full_fire * spread_mask, tornado * 1.5, gather);
+            f_val = clamp(f_val, 0.0, 1.0);
+
+            vec3 col = mix(vec3(0.55, 0.04, 0.01), vec3(0.98, 0.28, 0.02), smoothstep(0.08, 0.42, f_val));
+            col = mix(col, vec3(1.0, 0.72, 0.12), smoothstep(0.42, 0.76, f_val));
+            col = mix(col, vec3(1.0, 0.98, 0.82), smoothstep(0.76, 0.98, f_val));
+
+            float alpha = clamp((f_val * 0.96 + (1.0 - gather) * 0.22) * intensity, 0.0, 0.95);
+            COLOR = vec4(col, alpha);
+        } else if (house_id == 1) {
+            float r = length(p_orig);
+            float a = atan(p_orig.y, p_orig.x);
+            float wave_front = smoothstep(progress * 2.3, progress * 2.3 - 0.55, r);
+
+            float cloud_n = fbm(uv * 4.5 + vec2(t * 0.25, -t * 0.18));
+            float black_tendrils = smoothstep(0.32, 0.75, fbm(vec2(a * 3.0 + t * 0.6, r * 4.0 - t * 0.8)));
+
+            float bolt_wobble = fbm(vec2(uv.y * 8.0 - t * 1.8, uv.x * 6.0)) - 0.5;
+            float bolt_dist = abs((uv.x - origin_uv.x) + bolt_wobble * 0.22);
+            float main_bolt = exp(-bolt_dist * 32.0) * smoothstep(0.0, 0.25, progress);
+
+            float water_wave = sin(uv.x * 14.0 + t * 1.5) * cos(uv.y * 10.0 - t * 1.2) * 0.22;
+            float snake_spiral = smoothstep(0.55, 0.96, sin(a * 5.0 - r * 14.0 + t * 2.2 + water_wave * 6.0));
+            float green_energy = clamp(main_bolt * 1.35 + snake_spiral * 0.85 * wave_front, 0.0, 1.0);
+
+            vec3 dark_col = vec3(0.01, 0.03, 0.02);
+            vec3 neon_green = vec3(0.18, 1.0, 0.28);
+            vec3 core_green = vec3(0.82, 1.0, 0.76);
+
+            vec3 col = mix(dark_col, neon_green, smoothstep(0.12, 0.65, green_energy));
+            col = mix(col, core_green, smoothstep(0.68, 0.96, green_energy));
+
+            float alpha = clamp((black_tendrils * 0.72 * wave_front + cloud_n * 0.35 + green_energy * 0.92) * intensity, 0.0, 0.94);
+            COLOR = vec4(col, alpha);
+        } else if (house_id == 2) {
+            float expand = sin(progress * 3.14159265);
+            float total_stars = 0.0;
+            for (int i = 0; i < 28; i++) {
+                float fi = float(i);
+                float ang = hash(vec2(fi, 1.7)) * 6.283185;
+                float max_r = 0.18 + hash(vec2(fi, 4.3)) * 1.05;
+                float cur_r = max_r * expand;
+                vec2 star_pos = vec2(cos(ang), sin(ang)) * cur_r;
+                vec2 d = p_orig - star_pos;
+                float dist = length(d);
+                float twinkle = 0.65 + 0.35 * sin(t * 3.5 + fi * 2.1);
+                float core = exp(-dist * 75.0) * 1.4;
+                float cross_h = exp(-abs(d.y) * 160.0) * exp(-abs(d.x) * 26.0);
+                float cross_v = exp(-abs(d.x) * 160.0) * exp(-abs(d.y) * 26.0);
+                total_stars += (core + (cross_h + cross_v) * 0.85) * twinkle;
+            }
+            float ring = smoothstep(0.08, 0.0, abs(length(p_orig) - expand * 1.15)) * 0.45;
+            vec3 col = mix(vec3(0.32, 0.72, 1.0), vec3(0.95, 0.98, 1.0), clamp(total_stars * 0.8, 0.0, 1.0));
+            float alpha = clamp((total_stars + ring) * intensity, 0.0, 0.95);
+            COLOR = vec4(col, alpha);
+        } else {
+            float r = length(p_center);
+            float a = atan(p_center.y, p_center.x);
+            float rays1 = pow(0.5 + 0.5 * sin(a * 12.0 - t * 0.85), 2.2);
+            float rays2 = pow(0.5 + 0.5 * sin(a * 7.0 + t * 0.55), 2.5);
+            float sun_wave = smoothstep(0.22, 0.0, abs(r - progress * 1.65)) * (1.0 - progress * 0.6);
+            float core = exp(-r * 1.6) * 0.55;
+            vec3 col = mix(vec3(1.0, 0.78, 0.18), vec3(1.0, 0.97, 0.72), clamp(rays1 * 0.6 + core, 0.0, 1.0));
+            float alpha = clamp(((rays1 * 0.42 + rays2 * 0.28) * (1.0 - smoothstep(0.2, 1.25, r)) + sun_wave * 0.65 + core * 0.45) * intensity, 0.0, 0.82);
+            COLOR = vec4(col, alpha);
+        }
+    }
 }
 """
 		"glass":
@@ -235,17 +581,14 @@ void fragment() {
     float t = TIME * spin_speed;
     float r = length(p);
 
-    // Deep dark arcane obsidian background
     vec3 col = mix(vec3(0.04, 0.05, 0.10), vec3(0.012, 0.014, 0.028), smoothstep(0.0, 0.85, r));
 
-    // Rotating Outer Magic Circle + Runic Tick Ring
     float c1 = abs(r - 0.34);
     float c2 = abs(r - 0.29);
     float c3 = abs(r - 0.17);
     float a = atan(p.y, p.x);
     float ticks = smoothstep(0.55, 0.90, sin(a * 24.0 + t * 1.4)) * smoothstep(0.028, 0.0, abs(r - 0.315));
 
-    // Counter-rotating Magical Triangles (Star of Arcane Sigils)
     float tri1 = abs(sdEquilateralTriangle(rot(p, t * 0.75), 0.25));
     float tri2 = abs(sdEquilateralTriangle(rot(p, -t * 0.75 + 3.14159), 0.25));
     float tri3 = abs(sdEquilateralTriangle(rot(p, t * 1.35 + 0.52), 0.14));
@@ -260,18 +603,15 @@ void fragment() {
                  + smoothstep(0.003, 0.0008, c2) * 0.75
                  + smoothstep(0.003, 0.0008, c3) * 0.75;
 
-    // Soft bloom around the triangles & rings
     float bloom = exp(-min(tri1, tri2) * 32.0) * 0.45
                 + exp(-min(tri3, tri4) * 38.0) * 0.35
                 + exp(-c1 * 28.0) * 0.40
                 + exp(-r * 5.0) * (0.28 + 0.25 * pulse_boost);
 
-    // Subtle secondary geometric background triangles drifting
     vec2 bg_p = rot(p, t * 0.12);
     float bg_tri = abs(sdEquilateralTriangle(bg_p, 0.58));
     float bg_glow = smoothstep(0.005, 0.001, bg_tri) * 0.22;
 
-    // Color shifting golden-arcane tint blended with sigil_color
     vec3 gold = vec3(1.0, 0.84, 0.38);
     vec3 main_tint = mix(sigil_color.rgb, gold, 0.28 + 0.20 * sin(t * 1.2));
 
@@ -317,9 +657,35 @@ func _ready() -> void:
 	_play_fade_in_from_black()
 
 func _prepare_shuffled_showcase() -> void:
-	_shuffled_cards = CardCatalog.get_all_card_templates()
-	_shuffled_cards.shuffle()
-	_showcase_index = 0
+	var all_cards = CardCatalog.get_all_card_templates()
+	var buckets = {
+		GameEnums.House.GRYFFINDOR: [],
+		GameEnums.House.SLYTHERIN: [],
+		GameEnums.House.RAVENCLAW: [],
+		GameEnums.House.HUFFLEPUFF: []
+	}
+	for c in all_cards:
+		if buckets.has(c.house):
+			buckets[c.house].append(c)
+
+	var house_order = [
+		GameEnums.House.GRYFFINDOR,
+		GameEnums.House.SLYTHERIN,
+		GameEnums.House.RAVENCLAW,
+		GameEnums.House.HUFFLEPUFF
+	]
+	var max_len = 0
+	for h in house_order:
+		buckets[h].shuffle()
+		if buckets[h].size() > max_len:
+			max_len = buckets[h].size()
+
+	_shuffled_cards.clear()
+	for i in range(max_len):
+		for h in house_order:
+			if i < buckets[h].size():
+				_shuffled_cards.append(buckets[h][i])
+	_next_card_index = 0
 
 func _load_menu_bg_texture() -> Texture2D:
 	for path in [
@@ -413,54 +779,39 @@ func _build_main_menu_layer() -> void:
 	_main_menu_layer.mouse_filter = Control.MOUSE_FILTER_PASS
 	add_child(_main_menu_layer)
 
-	var ambient_dust = CPUParticles2D.new()
-	ambient_dust.texture = _get_soft_particle_texture()
-	ambient_dust.position = Vector2(640, 380)
-	ambient_dust.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
-	ambient_dust.emission_rect_extents = Vector2(640, 380)
-	ambient_dust.amount = 28
-	ambient_dust.lifetime = 4.5
-	ambient_dust.direction = Vector2.UP
-	ambient_dust.spread = 60.0
-	ambient_dust.gravity = Vector2(0, -8)
-	ambient_dust.initial_velocity_min = 6.0
-	ambient_dust.initial_velocity_max = 18.0
-	ambient_dust.scale_amount_min = 0.12
-	ambient_dust.scale_amount_max = 0.35
-	ambient_dust.color = Color(1.0, 0.88, 0.55, 0.35)
-	_main_menu_layer.add_child(ambient_dust)
-
-	var exit_btn = Button.new()
-	exit_btn.text = "🚪 Exit Game"
-	exit_btn.anchor_left = 1.0
-	exit_btn.anchor_right = 1.0
-	exit_btn.anchor_top = 0.0
-	exit_btn.anchor_bottom = 0.0
-	exit_btn.offset_left = -168
-	exit_btn.offset_right = -24
-	exit_btn.offset_top = 22
-	exit_btn.offset_bottom = 64
-	_style_game_like_button(exit_btn, Color(0.92, 0.35, 0.32), false, 16)
-	exit_btn.pressed.connect(func(): get_tree().quit())
-	_main_menu_layer.add_child(exit_btn)
+	_ambient_dust = CPUParticles2D.new()
+	_ambient_dust.texture = _get_soft_particle_texture()
+	_ambient_dust.position = Vector2(640, 380)
+	_ambient_dust.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_ambient_dust.emission_rect_extents = Vector2(640, 380)
+	_ambient_dust.amount = 32
+	_ambient_dust.lifetime = 4.5
+	_ambient_dust.direction = Vector2.UP
+	_ambient_dust.spread = 60.0
+	_ambient_dust.gravity = Vector2(0, -8)
+	_ambient_dust.initial_velocity_min = 6.0
+	_ambient_dust.initial_velocity_max = 18.0
+	_ambient_dust.scale_amount_min = 0.12
+	_ambient_dust.scale_amount_max = 0.35
+	_ambient_dust.color = Color(1.0, 0.88, 0.55, 0.38)
+	_main_menu_layer.add_child(_ambient_dust)
 
 	var margin = MarginContainer.new()
 	margin.anchor_right = 1.0
 	margin.anchor_bottom = 1.0
 	margin.mouse_filter = Control.MOUSE_FILTER_PASS
 	margin.add_theme_constant_override("margin_left", 72)
-	margin.add_theme_constant_override("margin_right", 72)
-	margin.add_theme_constant_override("margin_top", 56)
-	margin.add_theme_constant_override("margin_bottom", 48)
+	margin.add_theme_constant_override("margin_right", 44)
+	margin.add_theme_constant_override("margin_top", 0)
+	margin.add_theme_constant_override("margin_bottom", 0)
 	_main_menu_layer.add_child(margin)
 
 	var split_row = HBoxContainer.new()
 	split_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	split_row.mouse_filter = Control.MOUSE_FILTER_PASS
-	split_row.add_theme_constant_override("separation", 40)
+	split_row.add_theme_constant_override("separation", 32)
 	margin.add_child(split_row)
 
-	# LEFT COLUMN
 	var left_col = VBoxContainer.new()
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -469,17 +820,18 @@ func _build_main_menu_layer() -> void:
 	left_col.add_theme_constant_override("separation", 24)
 	split_row.add_child(left_col)
 
-	var title_label = Label.new()
-	title_label.text = "WIZARDING DUEL"
-	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_title_label = Label.new()
+	_title_label.text = "WIZARDING DUEL"
+	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_title_label.z_index = 4
 	if GameFonts.get_card_name_font() != null:
-		title_label.add_theme_font_override("font", GameFonts.get_card_name_font())
-	title_label.add_theme_font_size_override("font_size", 54)
-	title_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
-	title_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.88))
-	title_label.add_theme_constant_override("shadow_offset_x", 3)
-	title_label.add_theme_constant_override("shadow_offset_y", 4)
-	left_col.add_child(title_label)
+		_title_label.add_theme_font_override("font", GameFonts.get_card_name_font())
+	_title_label.add_theme_font_size_override("font_size", 54)
+	_title_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	_title_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.88))
+	_title_label.add_theme_constant_override("shadow_offset_x", 3)
+	_title_label.add_theme_constant_override("shadow_offset_y", 4)
+	left_col.add_child(_title_label)
 
 	var subtitle_label = Label.new()
 	subtitle_label.text = "House Synergies • Arcane Spells • Tactical Wizardry"
@@ -494,97 +846,35 @@ func _build_main_menu_layer() -> void:
 	left_col.add_child(subtitle_label)
 
 	var spacer = Control.new()
-	spacer.custom_minimum_size = Vector2(0, 12)
+	spacer.custom_minimum_size = Vector2(0, 20)
 	left_col.add_child(spacer)
 
-	# RULES Button
-	var rules_wrapper = Control.new()
-	rules_wrapper.custom_minimum_size = Vector2(260, 68)
-	rules_wrapper.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	left_col.add_child(rules_wrapper)
+	_match_wrapper = Control.new()
+	_match_wrapper.custom_minimum_size = Vector2(340, 102)
+	_match_wrapper.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_match_wrapper.z_index = 4
+	left_col.add_child(_match_wrapper)
 
-	var rules_aura = ColorRect.new()
-	rules_aura.position = Vector2(-56, -42)
-	rules_aura.size = Vector2(372, 146)
-	rules_aura.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var rules_aura_mat = ShaderMaterial.new()
-	rules_aura_mat.shader = _get_shader("match_aura")
-	rules_aura_mat.set_shader_parameter("primary_color", Color(0.45, 0.80, 1.0, 1.0))
-	rules_aura_mat.set_shader_parameter("secondary_color", Color(0.55, 0.45, 0.92, 1.0))
-	rules_aura_mat.set_shader_parameter("intensity", 0.42)
-	rules_aura.material = rules_aura_mat
-	rules_wrapper.add_child(rules_aura)
-
-	var rules_frame = PanelContainer.new()
-	rules_frame.position = Vector2.ZERO
-	rules_frame.size = Vector2(260, 62)
-	rules_frame.clip_contents = true
-	var rules_style = StyleBoxFlat.new()
-	rules_style.bg_color = Color(0.06, 0.08, 0.16, 0.92)
-	rules_style.border_color = Color(0.55, 0.82, 1.0, 0.82)
-	rules_style.border_width_left = 2
-	rules_style.border_width_right = 2
-	rules_style.border_width_top = 2
-	rules_style.border_width_bottom = 2
-	rules_style.corner_radius_top_left = 10
-	rules_style.corner_radius_top_right = 10
-	rules_style.corner_radius_bottom_left = 10
-	rules_style.corner_radius_bottom_right = 10
-	rules_style.content_margin_left = 2
-	rules_style.content_margin_right = 2
-	rules_style.content_margin_top = 2
-	rules_style.content_margin_bottom = 2
-	rules_frame.add_theme_stylebox_override("panel", rules_style)
-	rules_wrapper.add_child(rules_frame)
-
-	var rules_bg = ColorRect.new()
-	rules_bg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rules_bg.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	rules_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var rules_bg_mat = ShaderMaterial.new()
-	rules_bg_mat.shader = _get_shader("btn_frame")
-	rules_bg_mat.set_shader_parameter("accent_color", Color(0.48, 0.82, 1.0))
-	rules_bg_mat.set_shader_parameter("magic_strength", 0.55)
-	rules_bg.material = rules_bg_mat
-	rules_frame.add_child(rules_bg)
-
-	var rules_btn = Button.new()
-	rules_btn.text = "📖  RULES"
-	rules_btn.flat = true
-	rules_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rules_btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	if GameFonts.get_spell_font() != null:
-		rules_btn.add_theme_font_override("font", GameFonts.get_spell_font())
-	rules_btn.add_theme_font_size_override("font_size", 24)
-	rules_btn.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0))
-	rules_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	rules_btn.pressed.connect(_show_rules_screen)
-	rules_frame.add_child(rules_btn)
-
-	# MATCH Button
-	var match_wrapper = Control.new()
-	match_wrapper.custom_minimum_size = Vector2(340, 102)
-	match_wrapper.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	left_col.add_child(match_wrapper)
-
-	var match_aura = ColorRect.new()
-	match_aura.position = Vector2(-78, -56)
-	match_aura.size = Vector2(496, 204)
-	match_aura.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var match_aura_mat = ShaderMaterial.new()
-	match_aura_mat.shader = _get_shader("match_aura")
-	match_aura_mat.set_shader_parameter("primary_color", Color(1.0, 0.80, 0.25, 1.0))
-	match_aura_mat.set_shader_parameter("secondary_color", Color(0.62, 0.28, 1.0, 1.0))
-	match_aura_mat.set_shader_parameter("intensity", 1.15)
-	match_aura.material = match_aura_mat
-	match_wrapper.add_child(match_aura)
+	var match_mist_back = ColorRect.new()
+	match_mist_back.position = Vector2(-160, -120)
+	match_mist_back.size = Vector2(660, 332)
+	match_mist_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var match_mist_back_mat = ShaderMaterial.new()
+	match_mist_back_mat.shader = _get_shader("swirling_mist")
+	match_mist_back_mat.set_shader_parameter("mist_color_a", Color(1.0, 0.88, 0.36, 1.0))
+	match_mist_back_mat.set_shader_parameter("mist_color_b", Color(0.95, 0.60, 0.14, 1.0))
+	match_mist_back_mat.set_shader_parameter("density", 1.35)
+	match_mist_back_mat.set_shader_parameter("speed", 0.72)
+	match_mist_back_mat.set_shader_parameter("swirl_scale", 3.2)
+	match_mist_back.material = match_mist_back_mat
+	_match_wrapper.add_child(match_mist_back)
 
 	var match_sparkles = CPUParticles2D.new()
 	match_sparkles.texture = _get_soft_particle_texture()
 	match_sparkles.position = Vector2(170, 52)
 	match_sparkles.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
 	match_sparkles.emission_rect_extents = Vector2(165, 42)
-	match_sparkles.amount = 26
+	match_sparkles.amount = 28
 	match_sparkles.lifetime = 1.4
 	match_sparkles.direction = Vector2.UP
 	match_sparkles.spread = 70.0
@@ -593,8 +883,8 @@ func _build_main_menu_layer() -> void:
 	match_sparkles.initial_velocity_max = 38.0
 	match_sparkles.scale_amount_min = 0.14
 	match_sparkles.scale_amount_max = 0.36
-	match_sparkles.color = Color(1.0, 0.88, 0.42, 0.80)
-	match_wrapper.add_child(match_sparkles)
+	match_sparkles.color = Color(1.0, 0.88, 0.42, 0.85)
+	_match_wrapper.add_child(match_sparkles)
 
 	var match_frame = PanelContainer.new()
 	match_frame.position = Vector2.ZERO
@@ -611,14 +901,14 @@ func _build_main_menu_layer() -> void:
 	match_style.corner_radius_top_right = 14
 	match_style.corner_radius_bottom_left = 14
 	match_style.corner_radius_bottom_right = 14
-	match_style.shadow_color = Color(0.55, 0.28, 1.0, 0.55)
-	match_style.shadow_size = 14
+	match_style.shadow_color = Color(0.95, 0.72, 0.22, 0.55)
+	match_style.shadow_size = 16
 	match_style.content_margin_left = 3
 	match_style.content_margin_right = 3
 	match_style.content_margin_top = 3
 	match_style.content_margin_bottom = 3
 	match_frame.add_theme_stylebox_override("panel", match_style)
-	match_wrapper.add_child(match_frame)
+	_match_wrapper.add_child(match_frame)
 
 	var match_bg = ColorRect.new()
 	match_bg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -644,186 +934,374 @@ func _build_main_menu_layer() -> void:
 	match_btn.pressed.connect(_on_match_button_pressed)
 	match_frame.add_child(match_btn)
 
-	# RIGHT COLUMN: Card Showcase + Glass Info Box
-	var right_col = VBoxContainer.new()
-	right_col.custom_minimum_size = Vector2(440, 0)
+	var match_mist_front = ColorRect.new()
+	match_mist_front.position = Vector2(-140, -96)
+	match_mist_front.size = Vector2(620, 284)
+	match_mist_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var match_mist_front_mat = ShaderMaterial.new()
+	match_mist_front_mat.shader = _get_shader("swirling_mist")
+	match_mist_front_mat.set_shader_parameter("mist_color_a", Color(1.0, 0.94, 0.56, 1.0))
+	match_mist_front_mat.set_shader_parameter("mist_color_b", Color(0.95, 0.72, 0.22, 1.0))
+	match_mist_front_mat.set_shader_parameter("density", 0.45)
+	match_mist_front_mat.set_shader_parameter("speed", 0.95)
+	match_mist_front_mat.set_shader_parameter("swirl_scale", 4.0)
+	match_mist_front.material = match_mist_front_mat
+	_match_wrapper.add_child(match_mist_front)
+
+	var right_col = Control.new()
+	right_col.custom_minimum_size = Vector2(560, 0)
 	right_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_col.alignment = BoxContainer.ALIGNMENT_CENTER
 	right_col.mouse_filter = Control.MOUSE_FILTER_PASS
-	right_col.add_theme_constant_override("separation", 14)
 	split_row.add_child(right_col)
 
-	var card_stage = Control.new()
-	card_stage.custom_minimum_size = Vector2(390, 480)
-	card_stage.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	card_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right_col.add_child(card_stage)
+	var deck_mist_panel = ColorRect.new()
+	deck_mist_panel.anchor_left = 0.0
+	deck_mist_panel.anchor_right = 1.0
+	deck_mist_panel.anchor_top = 0.0
+	deck_mist_panel.anchor_bottom = 1.0
+	deck_mist_panel.offset_left = -200
+	deck_mist_panel.offset_right = 180
+	deck_mist_panel.offset_top = -140
+	deck_mist_panel.offset_bottom = 140
+	deck_mist_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var deck_mist_panel_mat = ShaderMaterial.new()
+	deck_mist_panel_mat.shader = _get_shader("swirling_mist")
+	deck_mist_panel_mat.set_shader_parameter("mist_color_a", Color(0.76, 0.88, 1.0, 1.0))
+	deck_mist_panel_mat.set_shader_parameter("mist_color_b", Color(0.42, 0.48, 0.90, 1.0))
+	deck_mist_panel_mat.set_shader_parameter("density", 1.15)
+	deck_mist_panel_mat.set_shader_parameter("speed", 0.52)
+	deck_mist_panel_mat.set_shader_parameter("swirl_scale", 2.6)
+	deck_mist_panel.material = deck_mist_panel_mat
+	right_col.add_child(deck_mist_panel)
 
-	_showcase_aura_rect = ColorRect.new()
-	_showcase_aura_rect.position = Vector2(-60, -50)
-	_showcase_aura_rect.size = Vector2(510, 580)
-	_showcase_aura_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_showcase_aura_mat = ShaderMaterial.new()
-	_showcase_aura_mat.shader = _get_shader("showcase_aura")
-	_showcase_aura_rect.material = _showcase_aura_mat
-	card_stage.add_child(_showcase_aura_rect)
+	_deck_viewport = Control.new()
+	_deck_viewport.anchor_left = 0.0
+	_deck_viewport.anchor_right = 1.0
+	_deck_viewport.anchor_top = 0.0
+	_deck_viewport.anchor_bottom = 1.0
+	_deck_viewport.clip_contents = true
+	_deck_viewport.mouse_filter = Control.MOUSE_FILTER_PASS
+	right_col.add_child(_deck_viewport)
 
-	var showcase_particles = CPUParticles2D.new()
-	showcase_particles.texture = _get_soft_particle_texture()
-	showcase_particles.position = Vector2(195, 240)
-	showcase_particles.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
-	showcase_particles.emission_rect_extents = Vector2(175, 230)
-	showcase_particles.amount = 26
-	showcase_particles.lifetime = 1.6
-	showcase_particles.direction = Vector2.UP
-	showcase_particles.spread = 180.0
-	showcase_particles.gravity = Vector2(0, -18)
-	showcase_particles.initial_velocity_min = 8.0
-	showcase_particles.initial_velocity_max = 24.0
-	showcase_particles.scale_amount_min = 0.14
-	showcase_particles.scale_amount_max = 0.36
-	showcase_particles.color = Color(1.0, 0.96, 0.82, 0.65)
-	card_stage.add_child(showcase_particles)
+	_mood_overlay_rect = ColorRect.new()
+	_mood_overlay_rect.anchor_right = 1.0
+	_mood_overlay_rect.anchor_bottom = 1.0
+	_mood_overlay_rect.color = Color(0, 0, 0, 0)
+	_mood_overlay_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mood_overlay_rect.z_index = 2
+	_main_menu_layer.add_child(_mood_overlay_rect)
 
-	_showcase_card_frame = PanelContainer.new()
-	_showcase_card_frame.position = Vector2(30, 20)
-	_showcase_card_frame.size = Vector2(330, 440)
-	_showcase_card_frame.clip_contents = true
-	_showcase_card_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_showcase_card_border = StyleBoxFlat.new()
-	_showcase_card_border.bg_color = Color(0.06, 0.07, 0.11, 1.0)
-	_showcase_card_border.border_color = Color(0.95, 0.78, 0.35, 0.95)
-	_showcase_card_border.border_width_left = 4
-	_showcase_card_border.border_width_right = 4
-	_showcase_card_border.border_width_top = 4
-	_showcase_card_border.border_width_bottom = 4
-	_showcase_card_border.corner_radius_top_left = 14
-	_showcase_card_border.corner_radius_top_right = 14
-	_showcase_card_border.corner_radius_bottom_left = 14
-	_showcase_card_border.corner_radius_bottom_right = 14
-	_showcase_card_border.shadow_color = Color(0, 0, 0, 0.70)
-	_showcase_card_border.shadow_size = 14
-	_showcase_card_border.content_margin_left = 4
-	_showcase_card_border.content_margin_right = 4
-	_showcase_card_border.content_margin_top = 4
-	_showcase_card_border.content_margin_bottom = 4
-	_showcase_card_frame.add_theme_stylebox_override("panel", _showcase_card_border)
-	card_stage.add_child(_showcase_card_frame)
+	_house_fx_rect = ColorRect.new()
+	_house_fx_rect.anchor_right = 1.0
+	_house_fx_rect.anchor_bottom = 1.0
+	_house_fx_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_house_fx_rect.z_index = 5
+	_house_fx_mat = ShaderMaterial.new()
+	_house_fx_mat.shader = _get_shader("house_spell_fx")
+	_house_fx_mat.set_shader_parameter("intensity", 0.0)
+	_house_fx_rect.material = _house_fx_mat
+	_main_menu_layer.add_child(_house_fx_rect)
 
-	_showcase_portrait = TextureRect.new()
-	_showcase_portrait.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_showcase_portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_showcase_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_showcase_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	_showcase_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_card_morph_mat = ShaderMaterial.new()
-	_card_morph_mat.shader = _get_shader("card_morph")
-	_card_morph_mat.set_shader_parameter("white_amount", 0.0)
-	_showcase_portrait.material = _card_morph_mat
-	_showcase_card_frame.add_child(_showcase_portrait)
+	_golden_vines = GoldenVinesOverlay.new()
+	_golden_vines.anchor_right = 1.0
+	_golden_vines.anchor_bottom = 1.0
+	_golden_vines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_golden_vines.z_index = 6
+	_main_menu_layer.add_child(_golden_vines)
 
-	_showcase_white_flash = ColorRect.new()
-	_showcase_white_flash.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_showcase_white_flash.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_showcase_white_flash.color = Color(1, 1, 1, 0)
-	_showcase_white_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_showcase_card_frame.add_child(_showcase_white_flash)
+	_house_fx_particles = CPUParticles2D.new()
+	_house_fx_particles.texture = _get_soft_particle_texture()
+	_house_fx_particles.one_shot = true
+	_house_fx_particles.explosiveness = 0.72
+	_house_fx_particles.amount = 80
+	_house_fx_particles.lifetime = 1.6
+	_house_fx_particles.spread = 180.0
+	_house_fx_particles.initial_velocity_min = 95.0
+	_house_fx_particles.initial_velocity_max = 340.0
+	_house_fx_particles.scale_amount_min = 0.24
+	_house_fx_particles.scale_amount_max = 0.72
+	_house_fx_particles.z_index = 7
+	_house_fx_particles.emitting = false
+	_main_menu_layer.add_child(_house_fx_particles)
 
-	# Glass Info Box
-	var info_glass_panel = PanelContainer.new()
-	info_glass_panel.custom_minimum_size = Vector2(370, 122)
-	info_glass_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	info_glass_panel.clip_contents = true
-	var info_glass_style = StyleBoxFlat.new()
-	info_glass_style.bg_color = Color(0.06, 0.10, 0.16, 0.35)
-	info_glass_style.border_color = Color(0.76, 0.92, 1.0, 0.68)
-	info_glass_style.border_width_left = 2
-	info_glass_style.border_width_right = 2
-	info_glass_style.border_width_top = 2
-	info_glass_style.border_width_bottom = 2
-	info_glass_style.corner_radius_top_left = 12
-	info_glass_style.corner_radius_top_right = 12
-	info_glass_style.corner_radius_bottom_left = 12
-	info_glass_style.corner_radius_bottom_right = 12
-	info_glass_style.shadow_color = Color(0, 0.05, 0.14, 0.50)
-	info_glass_style.shadow_size = 10
-	info_glass_style.content_margin_left = 2
-	info_glass_style.content_margin_right = 2
-	info_glass_style.content_margin_top = 2
-	info_glass_style.content_margin_bottom = 2
-	info_glass_panel.add_theme_stylebox_override("panel", info_glass_style)
-	right_col.add_child(info_glass_panel)
+	var top_left_bar = HBoxContainer.new()
+	top_left_bar.anchor_left = 0.0
+	top_left_bar.anchor_top = 0.0
+	top_left_bar.offset_left = 24
+	top_left_bar.offset_top = 22
+	top_left_bar.z_index = 8
+	top_left_bar.add_theme_constant_override("separation", 12)
+	_main_menu_layer.add_child(top_left_bar)
 
-	var info_glass_bg = ColorRect.new()
-	info_glass_bg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_glass_bg.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	info_glass_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var info_glass_mat = ShaderMaterial.new()
-	info_glass_mat.shader = _get_shader("glass")
-	info_glass_mat.set_shader_parameter("bg_opacity", 0.64)
-	info_glass_bg.material = info_glass_mat
-	info_glass_panel.add_child(info_glass_bg)
+	var rules_btn = Button.new()
+	rules_btn.text = "📖  Rules"
+	rules_btn.custom_minimum_size = Vector2(142, 42)
+	_style_game_like_button(rules_btn, Color(0.48, 0.82, 1.0), true, 18)
+	rules_btn.pressed.connect(_show_rules_screen)
+	top_left_bar.add_child(rules_btn)
 
-	var info_margin = MarginContainer.new()
-	info_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	info_margin.add_theme_constant_override("margin_left", 16)
-	info_margin.add_theme_constant_override("margin_right", 16)
-	info_margin.add_theme_constant_override("margin_top", 10)
-	info_margin.add_theme_constant_override("margin_bottom", 10)
-	info_glass_panel.add_child(info_margin)
+	var exit_btn = Button.new()
+	exit_btn.text = "🚪  Exit Game"
+	exit_btn.custom_minimum_size = Vector2(152, 42)
+	_style_game_like_button(exit_btn, Color(0.92, 0.35, 0.32), false, 16)
+	exit_btn.pressed.connect(func(): get_tree().quit())
+	top_left_bar.add_child(exit_btn)
 
-	_showcase_info_content = VBoxContainer.new()
-	_showcase_info_content.alignment = BoxContainer.ALIGNMENT_CENTER
-	_showcase_info_content.add_theme_constant_override("separation", 5)
-	info_margin.add_child(_showcase_info_content)
+	call_deferred("_init_deck_conveyor")
 
-	_showcase_name_label = Label.new()
-	_showcase_name_label.text = "Wizard Name"
-	_showcase_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+func _init_deck_conveyor() -> void:
+	if _deck_initialized or _shuffled_cards.is_empty():
+		return
+	_deck_initialized = true
+	var pitch = _deck_card_size.y + _deck_gap_y
+	var total_w = _deck_card_size.x * 2.0 + _deck_gap_x
+	var start_x = floorf(maxf(0.0, (_deck_viewport.size.x - total_w) * 0.5))
+	var view_h = maxf(_deck_viewport.size.y, 720.0)
+	var slots_per_col = int(ceil(view_h / pitch)) + 3
+
+	for col_idx in range(2):
+		_deck_columns[col_idx].clear()
+		var col_x = start_x + float(col_idx) * (_deck_card_size.x + _deck_gap_x)
+		var base_offset_y = -pitch if col_idx == 0 else (-pitch - pitch * 0.5)
+		for row_idx in range(slots_per_col):
+			var slot = _create_deck_card_slot()
+			slot.position = Vector2(col_x, base_offset_y + float(row_idx) * pitch)
+			_deck_viewport.add_child(slot)
+			_assign_next_card_to_slot(slot)
+			_deck_columns[col_idx].append(slot)
+
+func _create_deck_card_slot() -> Control:
+	var root = Control.new()
+	root.size = _deck_card_size
+	root.custom_minimum_size = _deck_card_size
+	root.pivot_offset = _deck_card_size * 0.5
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	var card_mist = ColorRect.new()
+	card_mist.position = Vector2(-58, -56)
+	card_mist.size = _deck_card_size + Vector2(116, 112)
+	card_mist.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var card_mist_mat = ShaderMaterial.new()
+	card_mist_mat.shader = _get_shader("swirling_mist")
+	card_mist_mat.set_shader_parameter("density", 1.15)
+	card_mist_mat.set_shader_parameter("speed", 0.72)
+	card_mist_mat.set_shader_parameter("swirl_scale", 3.3)
+	card_mist.material = card_mist_mat
+	root.add_child(card_mist)
+
+	var glass_panel = PanelContainer.new()
+	glass_panel.anchor_right = 1.0
+	glass_panel.anchor_bottom = 1.0
+	glass_panel.clip_contents = true
+	glass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var glass_style = StyleBoxFlat.new()
+	glass_style.bg_color = Color(1.0, 1.0, 1.0, 0.02)
+	glass_style.border_color = Color(0.88, 0.94, 0.98, 0.65)
+	glass_style.border_width_left = 2
+	glass_style.border_width_right = 2
+	glass_style.border_width_top = 2
+	glass_style.border_width_bottom = 3
+	glass_style.corner_radius_top_left = 18
+	glass_style.corner_radius_top_right = 18
+	glass_style.corner_radius_bottom_left = 18
+	glass_style.corner_radius_bottom_right = 18
+	glass_style.shadow_size = 0
+	glass_style.content_margin_left = 0
+	glass_style.content_margin_right = 0
+	glass_style.content_margin_top = 0
+	glass_style.content_margin_bottom = 0
+	glass_panel.add_theme_stylebox_override("panel", glass_style)
+	root.add_child(glass_panel)
+
+	var glass_back = ColorRect.new()
+	glass_back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	glass_back.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	glass_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var glass_back_mat = ShaderMaterial.new()
+	glass_back_mat.shader = _get_shader("glass_vase_back")
+	glass_back.material = glass_back_mat
+	glass_panel.add_child(glass_back)
+
+	var pad = MarginContainer.new()
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.add_theme_constant_override("margin_left", 12)
+	pad.add_theme_constant_override("margin_right", 12)
+	pad.add_theme_constant_override("margin_top", 12)
+	pad.add_theme_constant_override("margin_bottom", 12)
+	glass_panel.add_child(pad)
+
+	var vbox = VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 8)
+	pad.add_child(vbox)
+
+	var portrait_frame = PanelContainer.new()
+	portrait_frame.custom_minimum_size = Vector2(204, 272)
+	portrait_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	portrait_frame.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	portrait_frame.clip_contents = true
+	portrait_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var p_style = StyleBoxFlat.new()
+	p_style.bg_color = Color(0.04, 0.05, 0.09, 1.0)
+	p_style.border_color = Color(1, 1, 1, 0.45)
+	p_style.border_width_left = 1
+	p_style.border_width_right = 1
+	p_style.border_width_top = 1
+	p_style.border_width_bottom = 1
+	p_style.corner_radius_top_left = 12
+	p_style.corner_radius_top_right = 12
+	p_style.corner_radius_bottom_left = 12
+	p_style.corner_radius_bottom_right = 12
+	p_style.content_margin_left = 0
+	p_style.content_margin_right = 0
+	p_style.content_margin_top = 0
+	p_style.content_margin_bottom = 0
+	portrait_frame.add_theme_stylebox_override("panel", p_style)
+	vbox.add_child(portrait_frame)
+
+	var portrait = TextureRect.new()
+	portrait.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	portrait_frame.add_child(portrait)
+
+	var info_panel = PanelContainer.new()
+	info_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	info_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var info_style = StyleBoxFlat.new()
+	info_style.bg_color = Color(0.05, 0.07, 0.13, 0.84)
+	info_style.border_color = Color(0.95, 0.78, 0.35, 0.95)
+	info_style.border_width_left = 2
+	info_style.border_width_right = 2
+	info_style.border_width_top = 2
+	info_style.border_width_bottom = 2
+	info_style.corner_radius_top_left = 14
+	info_style.corner_radius_top_right = 14
+	info_style.corner_radius_bottom_left = 14
+	info_style.corner_radius_bottom_right = 14
+	info_style.shadow_color = Color(0.95, 0.78, 0.35, 0.65)
+	info_style.shadow_size = 8
+	info_style.content_margin_left = 8
+	info_style.content_margin_right = 8
+	info_style.content_margin_top = 6
+	info_style.content_margin_bottom = 6
+	info_panel.add_theme_stylebox_override("panel", info_style)
+	vbox.add_child(info_panel)
+
+	var info_vbox = VBoxContainer.new()
+	info_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	info_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_vbox.add_theme_constant_override("separation", 2)
+	info_panel.add_child(info_vbox)
+
+	var name_lbl = Label.new()
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if GameFonts.get_card_name_font() != null:
-		_showcase_name_label.add_theme_font_override("font", GameFonts.get_card_name_font())
-	_showcase_name_label.add_theme_font_size_override("font_size", 28)
-	_showcase_name_label.add_theme_color_override("font_color", Color(1.0, 0.93, 0.62))
-	_showcase_name_label.add_theme_color_override("font_shadow_color", Color.BLACK)
-	_showcase_name_label.add_theme_constant_override("shadow_offset_x", 2)
-	_showcase_name_label.add_theme_constant_override("shadow_offset_y", 2)
-	_showcase_info_content.add_child(_showcase_name_label)
+		name_lbl.add_theme_font_override("font", GameFonts.get_card_name_font())
+	name_lbl.add_theme_font_size_override("font_size", 17)
+	name_lbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.66))
+	name_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	name_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	name_lbl.add_theme_constant_override("shadow_offset_y", 2)
+	info_vbox.add_child(name_lbl)
 
-	_showcase_house_type_label = Label.new()
-	_showcase_house_type_label.text = "House • Role"
-	_showcase_house_type_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var house_lbl = Label.new()
+	house_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	house_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	house_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if GameFonts.get_body_font() != null:
-		_showcase_house_type_label.add_theme_font_override("font", GameFonts.get_body_font())
-	_showcase_house_type_label.add_theme_font_size_override("font_size", 18)
-	_showcase_house_type_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
-	_showcase_info_content.add_child(_showcase_house_type_label)
+		house_lbl.add_theme_font_override("font", GameFonts.get_body_font())
+	house_lbl.add_theme_font_size_override("font_size", 11)
+	house_lbl.add_theme_color_override("font_color", Color(0.94, 0.97, 1.0))
+	info_vbox.add_child(house_lbl)
 
-	_showcase_stats_label = Label.new()
-	_showcase_stats_label.text = "HP: 100  |  ATK: 10  |  DEF: 1.0  |  SKL: 15%"
-	_showcase_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_showcase_stats_label.add_theme_font_override("font", ThemeDB.fallback_font)
-	_showcase_stats_label.add_theme_font_size_override("font_size", 15)
-	_showcase_stats_label.add_theme_color_override("font_color", Color(0.80, 0.90, 1.0, 0.95))
-	_showcase_info_content.add_child(_showcase_stats_label)
+	var stats_lbl = Label.new()
+	stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stats_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_lbl.add_theme_font_override("font", ThemeDB.fallback_font)
+	stats_lbl.add_theme_font_size_override("font_size", 10)
+	stats_lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0, 0.96))
+	info_vbox.add_child(stats_lbl)
 
-	if _shuffled_cards.size() > 0:
-		_apply_showcase_card(_shuffled_cards[0])
+	var glass_front = ColorRect.new()
+	glass_front.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	glass_front.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	glass_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var glass_front_mat = ShaderMaterial.new()
+	glass_front_mat.shader = _get_shader("glass_vase_front")
+	glass_front.material = glass_front_mat
+	glass_panel.add_child(glass_front)
 
-	_showcase_timer = Timer.new()
-	_showcase_timer.wait_time = 7.0
-	_showcase_timer.one_shot = false
-	_showcase_timer.autostart = true
-	_showcase_timer.timeout.connect(_transition_to_next_showcase_card)
-	add_child(_showcase_timer)
+	root.set_meta("card_mist_mat", card_mist_mat)
+	root.set_meta("info_style", info_style)
+	root.set_meta("p_style", p_style)
+	root.set_meta("glass_back_mat", glass_back_mat)
+	root.set_meta("glass_front_mat", glass_front_mat)
+	root.set_meta("portrait", portrait)
+	root.set_meta("name_lbl", name_lbl)
+	root.set_meta("house_lbl", house_lbl)
+	root.set_meta("stats_lbl", stats_lbl)
 
-func _apply_showcase_card(card: CardInstance) -> void:
+	root.mouse_entered.connect(func():
+		var tw = create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(root, "scale", Vector2(1.04, 1.04), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_method(func(v: float):
+			glass_back_mat.set_shader_parameter("hover_amount", v)
+			glass_front_mat.set_shader_parameter("hover_amount", v)
+		, 0.0, 1.0, 0.16)
+	)
+	root.mouse_exited.connect(func():
+		var tw = create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(root, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_method(func(v: float):
+			glass_back_mat.set_shader_parameter("hover_amount", v)
+			glass_front_mat.set_shader_parameter("hover_amount", v)
+		, 1.0, 0.0, 0.18)
+	)
+	root.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			_trigger_card_house_fx(root)
+	)
+
+	return root
+
+func _assign_next_card_to_slot(slot: Control) -> void:
+	if _shuffled_cards.is_empty():
+		return
+	var card: CardInstance = _shuffled_cards[_next_card_index]
+	_next_card_index = (_next_card_index + 1) % _shuffled_cards.size()
+	if _next_card_index == 0:
+		_prepare_shuffled_showcase()
+
 	var h_col = _get_house_color(card.house)
-	_showcase_aura_mat.set_shader_parameter("house_color", h_col)
-	_showcase_card_border.border_color = h_col
+	var card_mist_mat: ShaderMaterial = slot.get_meta("card_mist_mat")
+	var info_style: StyleBoxFlat = slot.get_meta("info_style")
+	var p_style: StyleBoxFlat = slot.get_meta("p_style")
+	var portrait: TextureRect = slot.get_meta("portrait")
+	var name_lbl: Label = slot.get_meta("name_lbl")
+	var house_lbl: Label = slot.get_meta("house_lbl")
+	var stats_lbl: Label = slot.get_meta("stats_lbl")
+
+	slot.set_meta("card_data", card)
+	card_mist_mat.set_shader_parameter("mist_color_a", h_col.lightened(0.22))
+	card_mist_mat.set_shader_parameter("mist_color_b", h_col.darkened(0.28))
+
+	info_style.border_color = h_col.lightened(0.15)
+	info_style.shadow_color = Color(h_col.r, h_col.g, h_col.b, 0.72)
+	p_style.border_color = Color(h_col.r, h_col.g, h_col.b, 0.55)
 
 	if card.image_path != "" and ResourceLoader.exists(card.image_path):
-		_showcase_portrait.texture = load(card.image_path)
+		portrait.texture = load(card.image_path)
 
 	var house_text = ""
 	match card.house:
@@ -834,45 +1312,112 @@ func _apply_showcase_card(card: CardInstance) -> void:
 
 	var type_text = ""
 	match card.type:
-		GameEnums.CardType.SUPREME_WIZARD: type_text = "⭐ Supreme Wizard"
+		GameEnums.CardType.SUPREME_WIZARD: type_text = "⭐ Supreme"
 		GameEnums.CardType.HEALER: type_text = "💚 Healer"
 		GameEnums.CardType.DUELIST: type_text = "🗡️ Duelist"
-		GameEnums.CardType.DAMAGE_DEALER: type_text = "💥 Damage Dealer"
+		GameEnums.CardType.DAMAGE_DEALER: type_text = "💥 Striker"
 
-	_showcase_name_label.text = card.name
-	_showcase_house_type_label.text = "%s  •  %s" % [house_text, type_text]
-	_showcase_stats_label.text = "HP: %d   ATK: %d   DEF: %.2f   DODGE: %d%%" % [
+	name_lbl.text = card.name
+	house_lbl.text = "%s • %s" % [house_text, type_text]
+	stats_lbl.text = "HP:%d  ATK:%d  DEF:%.1f  DOD:%d%%" % [
 		card.stats.max_hp, card.stats.base_damage, card.stats.defense, int(round(card.stats.dodge_chance * 100.0))
 	]
 
-func _transition_to_next_showcase_card() -> void:
-	if not _main_menu_layer.visible or _is_transitioning_to_match or _shuffled_cards.size() <= 1:
+func _trigger_card_house_fx(slot: Control) -> void:
+	if not slot.has_meta("card_data"):
 		return
+	var card: CardInstance = slot.get_meta("card_data")
+	var h_col = _get_house_color(card.house)
 
-	_showcase_index = (_showcase_index + 1) % _shuffled_cards.size()
-	if _showcase_index == 0:
-		_prepare_shuffled_showcase()
-	var next_card: CardInstance = _shuffled_cards[_showcase_index]
+	var card_tw = create_tween()
+	card_tw.tween_property(slot, "scale", Vector2(1.10, 1.10), 0.11).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	card_tw.tween_property(slot, "scale", Vector2(1.03, 1.03), 0.26).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 
-	var tween = create_tween()
-	tween.set_parallel(true)
-	tween.tween_method(func(v: float):
-		_card_morph_mat.set_shader_parameter("white_amount", v)
-		_showcase_aura_mat.set_shader_parameter("white_surge", v)
-		_showcase_white_flash.color = Color(1, 1, 1, v * 0.92)
-	, 0.0, 1.0, 0.75).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	tween.tween_property(_showcase_info_content, "modulate:a", 0.0, 0.55).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	var vp_size = get_viewport_rect().size
+	var click_center = slot.get_global_rect().get_center()
+	var origin_uv = Vector2(clampf(click_center.x / maxf(vp_size.x, 1.0), 0.0, 1.0), clampf(click_center.y / maxf(vp_size.y, 1.0), 0.0, 1.0))
 
-	tween.chain().tween_callback(func(): _apply_showcase_card(next_card))
-	tween.tween_interval(0.12)
+	var house_id = 0
+	var mood_col = Color(0, 0, 0, 0)
+	_house_fx_particles.position = click_center
+	_house_fx_particles.tangential_accel_min = 0.0
+	_house_fx_particles.tangential_accel_max = 0.0
+	_house_fx_particles.orbit_velocity_min = 0.0
+	_house_fx_particles.orbit_velocity_max = 0.0
 
-	tween.set_parallel(true)
-	tween.tween_method(func(v: float):
-		_card_morph_mat.set_shader_parameter("white_amount", v)
-		_showcase_aura_mat.set_shader_parameter("white_surge", v)
-		_showcase_white_flash.color = Color(1, 1, 1, v * 0.92)
-	, 1.0, 0.0, 0.85).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tween.tween_property(_showcase_info_content, "modulate:a", 1.0, 0.70).set_delay(0.10).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	match card.house:
+		GameEnums.House.GRYFFINDOR:
+			house_id = 0
+			mood_col = Color(0.58, 0.16, 0.02, 0.48)
+			_house_fx_particles.gravity = Vector2(0, -240)
+			_house_fx_particles.color = Color(1.0, 0.52, 0.10, 0.96)
+		GameEnums.House.SLYTHERIN:
+			house_id = 1
+			mood_col = Color(0.01, 0.10, 0.04, 0.72)
+			_house_fx_particles.gravity = Vector2(0, -25)
+			_house_fx_particles.tangential_accel_min = 120.0
+			_house_fx_particles.tangential_accel_max = 220.0
+			_house_fx_particles.color = Color(0.18, 1.0, 0.34, 0.96)
+		GameEnums.House.RAVENCLAW:
+			house_id = 2
+			mood_col = Color(0.02, 0.06, 0.22, 0.70)
+			_house_fx_particles.gravity = Vector2(0, 0)
+			_house_fx_particles.orbit_velocity_min = 0.8
+			_house_fx_particles.orbit_velocity_max = 1.5
+			_house_fx_particles.color = Color(0.56, 0.88, 1.0, 0.96)
+		GameEnums.House.HUFFLEPUFF:
+			house_id = 3
+			mood_col = Color(0.52, 0.38, 0.06, 0.40)
+			_house_fx_particles.gravity = Vector2(0, 35)
+			_house_fx_particles.color = Color(1.0, 0.90, 0.32, 0.96)
+
+	_house_fx_mat.set_shader_parameter("origin_uv", origin_uv)
+	_house_fx_mat.set_shader_parameter("house_id", house_id)
+	_house_fx_particles.restart()
+	_house_fx_particles.emitting = true
+	_ambient_dust.color = Color(h_col.r, h_col.g, h_col.b, 0.58)
+
+	if _house_fx_tween != null and _house_fx_tween.is_valid():
+		_house_fx_tween.kill()
+	_golden_vines.growth = 0.0
+
+	_house_fx_tween = create_tween()
+	_house_fx_tween.set_parallel(true)
+	_house_fx_tween.tween_property(_mood_overlay_rect, "color", mood_col, 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_house_fx_tween.tween_property(_mood_overlay_rect, "color", Color(0, 0, 0, 0), 0.72).set_delay(1.30).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	_house_fx_tween.tween_method(func(v: float): _house_fx_mat.set_shader_parameter("progress", v), 0.0, 1.0, 2.05).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_house_fx_tween.tween_method(func(v: float): _house_fx_mat.set_shader_parameter("intensity", v), 1.25, 0.0, 2.15).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+
+	if card.house == GameEnums.House.HUFFLEPUFF:
+		var btn_rect = _match_wrapper.get_global_rect()
+		_golden_vines.target_rect = Rect2(btn_rect.position, Vector2(340, 92))
+		_house_fx_tween.tween_property(_golden_vines, "growth", 1.0, 0.42).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_house_fx_tween.tween_property(_golden_vines, "growth", 0.0, 0.52).set_delay(1.30).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+
+	var shake_tw = create_tween()
+	shake_tw.tween_property(_main_menu_layer, "position", Vector2(4, -3), 0.04)
+	shake_tw.tween_property(_main_menu_layer, "position", Vector2(-4, 3), 0.04)
+	shake_tw.tween_property(_main_menu_layer, "position", Vector2(2, -2), 0.04)
+	shake_tw.tween_property(_main_menu_layer, "position", Vector2.ZERO, 0.06)
+
+func _process(delta: float) -> void:
+	if not _deck_initialized or _is_transitioning_to_match or not _main_menu_layer.visible:
+		return
+	var step_y = _deck_scroll_speed * delta
+	var pitch = _deck_card_size.y + _deck_gap_y
+	var bottom_limit = _deck_viewport.size.y + 50.0
+	for col_idx in range(2):
+		var col_slots: Array = _deck_columns[col_idx]
+		for slot in col_slots:
+			slot.position.y += step_y
+		for slot in col_slots:
+			if slot.position.y > bottom_limit:
+				var min_y = slot.position.y
+				for other in col_slots:
+					if other.position.y < min_y:
+						min_y = other.position.y
+				slot.position.y = min_y - pitch
+				_assign_next_card_to_slot(slot)
 
 func _build_rules_layer() -> void:
 	_rules_layer = Control.new()
@@ -1177,7 +1722,6 @@ func _on_match_button_pressed() -> void:
 	if _is_transitioning_to_match:
 		return
 	_is_transitioning_to_match = true
-	_showcase_timer.stop()
 	if AudioManager.instance != null:
 		AudioManager.instance.fade_out_menu_music(0.5)
 
