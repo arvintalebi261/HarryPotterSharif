@@ -151,6 +151,11 @@ static var _soft_particle_tex: GradientTexture2D = null
 static var _shaders: Dictionary = {}
 
 var _menu_bg_rect: TextureRect
+var _bg_frames: Array[Texture2D] = []
+var _bg_frame_index: int = 0
+var _bg_frame_dir: int = 1
+var _bg_frame_timer: float = 0.0
+var _bg_fps: float = 24.0
 var _vignette_rect: ColorRect
 var _main_menu_layer: Control
 var _rules_layer: Control
@@ -687,6 +692,40 @@ func _prepare_shuffled_showcase() -> void:
 				_shuffled_cards.append(buckets[h][i])
 	_next_card_index = 0
 
+func _load_menu_bg_frames() -> void:
+	_bg_frames.clear()
+	_bg_frame_index = 0
+	_bg_frame_dir = 1
+	_bg_frame_timer = 0.0
+	var dir_path = "res://assets/images/menu_bg_frames"
+	if not DirAccess.dir_exists_absolute(dir_path):
+		return
+	var dir = DirAccess.open(dir_path)
+	if dir == null:
+		return
+	var names: Array[String] = []
+	dir.list_dir_begin()
+	var file_name = dir.get_next()
+	while file_name != "":
+		if not dir.current_is_dir():
+			var clean = file_name
+			if clean.ends_with(".import"):
+				clean = clean.substr(0, clean.length() - 7)
+			elif clean.ends_with(".remap"):
+				clean = clean.substr(0, clean.length() - 6)
+			var lower = clean.to_lower()
+			if (lower.ends_with(".png") or lower.ends_with(".jpg") or lower.ends_with(".jpeg") or lower.ends_with(".webp")) and not names.has(clean):
+				names.append(clean)
+		file_name = dir.get_next()
+	dir.list_dir_end()
+	names.sort()
+	for n in names:
+		var full_path = dir_path + "/" + n
+		if ResourceLoader.exists(full_path):
+			var tex = load(full_path) as Texture2D
+			if tex != null:
+				_bg_frames.append(tex)
+
 func _load_menu_bg_texture() -> Texture2D:
 	for path in [
 		"res://assets/images/menu_bg.jpg",
@@ -741,7 +780,8 @@ func _style_game_like_button(btn: Button, accent_border: Color, use_spell_font: 
 	btn.add_theme_stylebox_override("pressed", pressed)
 
 func _build_menu_scene() -> void:
-	var bg_tex = _load_menu_bg_texture()
+	_load_menu_bg_frames()
+	var bg_tex: Texture2D = _bg_frames[0] if _bg_frames.size() > 0 else _load_menu_bg_texture()
 	_menu_bg_rect = TextureRect.new()
 	_menu_bg_rect.anchor_right = 1.0
 	_menu_bg_rect.anchor_bottom = 1.0
@@ -1401,6 +1441,20 @@ func _trigger_card_house_fx(slot: Control) -> void:
 	shake_tw.tween_property(_main_menu_layer, "position", Vector2.ZERO, 0.06)
 
 func _process(delta: float) -> void:
+	if _bg_frames.size() > 1 and _menu_bg_rect != null and _menu_bg_rect.visible:
+		_bg_frame_timer += delta
+		var frame_duration = 1.0 / _bg_fps
+		if _bg_frame_timer >= frame_duration:
+			_bg_frame_timer -= frame_duration
+			_bg_frame_index += _bg_frame_dir
+			if _bg_frame_index >= _bg_frames.size() - 1:
+				_bg_frame_index = _bg_frames.size() - 1
+				_bg_frame_dir = -1
+			elif _bg_frame_index <= 0:
+				_bg_frame_index = 0
+				_bg_frame_dir = 1
+			_menu_bg_rect.texture = _bg_frames[_bg_frame_index]
+
 	if not _deck_initialized or _is_transitioning_to_match or not _main_menu_layer.visible:
 		return
 	var step_y = _deck_scroll_speed * delta
