@@ -1249,9 +1249,9 @@ func update_visuals() -> void:
 	_cast_bar.value = mini(8, card_data.cast_potential)
 	_cast_label.text = "Cast: %d / 8" % card_data.cast_potential
 
-	_stats_label.text = "ATK: %d  DEF: %.1f\nSKL: %d%%  ATT: +%d" % [
+	_stats_label.text = "ATK: %d  HEAL: %.2f\nSKL: %d%%  ATT: +%d" % [
 		card_data.stats.base_damage,
-		card_data.stats.defense,
+		card_data.stats.heal_potency,
 		int(round(card_data.stats.dodge_chance * 100.0)),
 		card_data.stats.cast_per_attack
 	]
@@ -1273,6 +1273,7 @@ func update_visuals() -> void:
 	if card_data.nox_duration > 0: parts.append("[NOX %d]" % card_data.nox_duration)
 	if card_data.salvio_hexia_duration > 0: parts.append("[WARD %d]" % card_data.salvio_hexia_duration)
 	if card_data.has_acted_this_turn and card_data.is_alive(): parts.append("[ACTED]")
+	if card_data.was_healed and card_data.is_alive(): parts.append("[HEALED]")
 	if not card_data.is_alive(): parts.append("[DEFEATED]")
 	_status_label.text = " ".join(parts)
 

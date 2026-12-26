@@ -17,7 +17,7 @@ func execute_ai_turn() -> bool:
 	if ai.generic_health_points > 0:
 		var damaged: Array = []
 		for c in ai.cards:
-			if c.is_alive() and c.current_hp < c.stats.max_hp:
+			if c.can_receive_heal():
 				damaged.append(c)
 		if damaged.size() > 0:
 			damaged.sort_custom(func(a, b): return (float(a.current_hp) / a.stats.max_hp) < (float(b.current_hp) / b.stats.max_hp))

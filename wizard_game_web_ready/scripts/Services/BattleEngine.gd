@@ -49,17 +49,14 @@ func start_new_match(starting_player_index: int = 0) -> void:
 	player1.cards = CardCatalog.draw_hand(0)
 	player2.cards = CardCatalog.draw_hand(1)
 
-	player1.generic_health_points = 0
-	player2.generic_health_points = 0
-
 	_log("🏁 A new duel has begun! Both players drew 5 random wizards.")
 	_start_round()
 
 func _start_round() -> void:
 	_log("\n🔔 --- Round %d Commenced --- 🔔" % current_round)
 
-	player1.replenish_generic_health()
-	player2.replenish_generic_health()
+	player1.reset_heals()
+	player2.reset_heals()
 
 	active_player().on_turn_start()
 
@@ -71,7 +68,7 @@ func _start_round() -> void:
 	var p1_def = SpellCatalog.get_round_spell(p1_spell)
 	var p2_def = SpellCatalog.get_round_spell(p2_spell)
 	_log("📜 Round Spells dealt: %s [%s %s] | %s [%s %s]" % [player1.name, p1_def["icon"], p1_def["name"], player2.name, p2_def["icon"], p2_def["name"]])
-	_log("💖 Generic Health replenished: Player 1 (+%d) | Player 2 (+%d)" % [player1.alive_count(), player2.alive_count()])
+	_log("💖 Heals ready: Player 1 (%d cards) | Player 2 (%d cards)" % [player1.generic_health_points, player2.generic_health_points])
 
 	_tick_damage_over_time(player1)
 	_tick_damage_over_time(player2)
@@ -410,7 +407,7 @@ func execute_round_spell(caster: CardInstance, target: CardInstance = null) -> D
 
 		GameEnums.RoundSpellType.AGUAMENTI:
 			target.cleanse_by_water()
-			var healed = target.heal(18)
+			var healed = target.heal(active_player().heal_amount(target))
 			result["healing_done"] = healed
 			result["message"] = "💧 %s cast Aguamenti on %s: extinguished debuffs and restored +%d HP!" % [caster.name, target.name, healed]
 
@@ -419,8 +416,7 @@ func execute_round_spell(caster: CardInstance, target: CardInstance = null) -> D
 			if stolen > 0:
 				target.spend_cast_potential(stolen)
 				caster.add_cast_potential(stolen)
-			active_player().generic_health_points += 1
-			result["message"] = "🧲 %s cast Accio on %s: stole %d Cast Potential and summoned +1 Generic Health!" % [caster.name, target.name, stolen]
+			result["message"] = "🧲 %s cast Accio on %s: stole %d Cast Potential!" % [caster.name, target.name, stolen]
 
 		GameEnums.RoundSpellType.MORSMORDRE:
 			var affected: int = 0
@@ -481,15 +477,18 @@ func execute_generic_heal(target: CardInstance) -> Dictionary:
 		result["message"] = "Cannot heal a defeated wizard!"
 		return result
 
-	const HEAL_COST := 1
-	if active_player().generic_health_points < HEAL_COST:
-		result["outcome"] = GameEnums.ActionOutcome.NOT_ENOUGH_RESOURCES
-		result["message"] = "Not enough Generic Health points!"
+	if target.owner_player_index != active_player_index:
+		result["outcome"] = GameEnums.ActionOutcome.INVALID_TARGET
+		result["message"] = "You can only heal your own wizards!"
 		return result
 
-	active_player().spend_generic_health(HEAL_COST)
-	const BASE_HEAL := 15
-	var healed = target.heal(BASE_HEAL)
+	if not target.can_receive_heal():
+		result["outcome"] = GameEnums.ActionOutcome.DISARMED_OR_ALREADY_ACTED
+		result["message"] = "%s was already healed or has full HP!" % target.name
+		return result
+
+	var healed = target.heal(active_player().heal_amount(target))
+	target.was_healed = true
 	result["outcome"] = GameEnums.ActionOutcome.SUCCESS
 	result["healing_done"] = healed
 	result["message"] = "💚 Generic Heal applied to %s: +%d HP (%d/%d)" % [target.name, healed, target.current_hp, target.stats.max_hp]
@@ -500,8 +499,9 @@ func execute_generic_heal(target: CardInstance) -> Dictionary:
 		if HouseSynergyCalculator.has_hufflepuff_shared_heal(hc[GameEnums.House.HUFFLEPUFF]):
 			synergy_triggered.emit(GameEnums.House.HUFFLEPUFF, target)
 			for ally in active_player().cards:
-				if ally.is_alive() and ally.house == GameEnums.House.HUFFLEPUFF and ally != target:
-					var ally_healed = ally.heal(BASE_HEAL)
+				if ally.house == GameEnums.House.HUFFLEPUFF and ally != target and ally.can_receive_heal():
+					var ally_healed = ally.heal(active_player().heal_amount(ally))
+					ally.was_healed = true
 					_log("🦡 Hufflepuff Synergy: Fellow %s was also healed for +%d HP! (%d/%d)" % [ally.name, ally_healed, ally.current_hp, ally.stats.max_hp])
 
 	heal_executed.emit(target, result)
