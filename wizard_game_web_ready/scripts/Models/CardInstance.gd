@@ -24,6 +24,7 @@ var disarmed_duration: int = 0
 
 var is_crucio_cursed: bool = false
 var has_acted_this_turn: bool = false
+var was_healed: bool = false
 
 # Round Spell Status Effects
 var is_stunned: bool = false
@@ -81,12 +82,14 @@ func get_incoming_damage_multiplier() -> float:
 		mult *= 0.60
 	return mult
 
+func can_receive_heal() -> bool:
+	return is_alive() and not was_healed and current_hp < stats.max_hp
+
 func heal(amount: int) -> int:
 	if not is_alive():
 		return 0
-	var effective_heal: int = int(round(float(amount) * stats.defense))
 	var old_hp: int = current_hp
-	current_hp = mini(stats.max_hp, current_hp + effective_heal)
+	current_hp = mini(stats.max_hp, current_hp + amount)
 	return current_hp - old_hp
 
 func add_cast_potential(amount: int) -> void:

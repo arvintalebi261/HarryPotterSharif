@@ -132,7 +132,7 @@ static func get_all_round_spells() -> Array:
 			"target_type": GameEnums.RoundSpellTargetType.SINGLE_ALLY,
 			"can_be_dodged": false,
 			"is_offensive": false,
-			"description": "Water-Making Spell: Extinguishes Burn/Dark Mark/Lumos on an ally and restores +18 HP"
+			"description": "Water-Making Spell: Extinguishes Burn/Dark Mark/Lumos on an ally and restores HP (much more with a living Healer)"
 		},
 		{
 			"type": GameEnums.RoundSpellType.ACCIO,
@@ -141,7 +141,7 @@ static func get_all_round_spells() -> Array:
 			"target_type": GameEnums.RoundSpellTargetType.SINGLE_ENEMY,
 			"can_be_dodged": true,
 			"is_offensive": true,
-			"description": "Summoning Charm: Steals up to 2 Cast Potential from target enemy and grants +1 Generic Health Point"
+			"description": "Summoning Charm: Steals up to 2 Cast Potential from target enemy"
 		},
 		{
 			"type": GameEnums.RoundSpellType.MORSMORDRE,

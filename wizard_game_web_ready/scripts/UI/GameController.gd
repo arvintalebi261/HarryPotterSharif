@@ -56,6 +56,16 @@ var _play_again_btn: Button
 var _ai_step_timer: Timer
 var _is_intro_playing: bool = false
 
+# Turn flow settings
+const AUTO_END_TURN := true
+const AUTO_END_DELAY := 1.2
+const TURN_TIME_LIMIT := 0.0  # seconds per human turn, 0 = timer mode off
+
+var _auto_end_timer: Timer
+var _turn_timer: Timer
+var _turn_timer_label: Label
+var _turn_key: String = ""
+
 var _current_input_mode: int = InputMode.IDLE
 var _selected_card_ui: CardUI = null
 var _has_pending_spell: bool = false
@@ -461,6 +471,12 @@ func _build_interface() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.add_child(spacer)
 
+	_turn_timer_label = Label.new()
+	_turn_timer_label.visible = false
+	_turn_timer_label.add_theme_font_size_override("font_size", 19)
+	_turn_timer_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+	top_bar.add_child(_turn_timer_label)
+
 	_ai_mode_toggle = CheckButton.new()
 	_ai_mode_toggle.text = "AI Opponent"
 	_ai_mode_toggle.button_pressed = true
@@ -590,7 +606,7 @@ func _build_interface() -> void:
 	row1.add_child(_attack_btn)
 
 	_heal_btn = Button.new()
-	_heal_btn.text = "💚 Generic Heal (+15 HP)"
+	_heal_btn.text = "💚 Generic Heal"
 	_style_enchanted_button(_heal_btn, Color(0.28, 0.88, 0.48), false)
 	_heal_btn.pressed.connect(_on_heal_clicked)
 	row1.add_child(_heal_btn)
@@ -736,6 +752,16 @@ func _build_interface() -> void:
 	_ai_step_timer.timeout.connect(_on_ai_step)
 	add_child(_ai_step_timer)
 
+	_auto_end_timer = Timer.new()
+	_auto_end_timer.one_shot = true
+	_auto_end_timer.timeout.connect(_on_auto_end_timeout)
+	add_child(_auto_end_timer)
+
+	_turn_timer = Timer.new()
+	_turn_timer.one_shot = true
+	_turn_timer.timeout.connect(_on_turn_time_up)
+	add_child(_turn_timer)
+
 func _create_pool_badge() -> Dictionary:
 	var badge = PanelContainer.new()
 	var style = StyleBoxFlat.new()
@@ -816,6 +842,9 @@ func _format_round_spell_badge(player: PlayerState) -> String:
 
 func _prepare_intro_hidden_ui() -> void:
 	_is_intro_playing = true
+	_turn_key = ""
+	_auto_end_timer.stop()
+	_turn_timer.stop()
 	_mid_section.modulate = Color(1, 1, 1, 0)
 	_opp_info_bar.modulate = Color(1, 1, 1, 0)
 	_player_info_bar.modulate = Color(1, 1, 1, 0)
@@ -922,6 +951,56 @@ func _refresh_all_ui() -> void:
 		if _ai_step_timer.is_stopped():
 			_ai_step_timer.start(0.85)
 
+	_update_turn_flow()
+
+func _is_human_turn() -> bool:
+	if _is_intro_playing or _engine.is_game_over:
+		return false
+	return _engine.active_player_index == 0 or not _engine.player2.is_ai
+
+func _has_ready_card() -> bool:
+	for card in _engine.active_player().cards:
+		if card.can_act():
+			return true
+	return false
+
+# Handles automatic turn passing and the optional turn timer
+func _update_turn_flow() -> void:
+	var key := "%d-%d" % [_engine.current_round, _engine.active_player_index]
+	if key != _turn_key:
+		_turn_key = key
+		_auto_end_timer.stop()
+		_turn_timer.stop()
+
+	if not _is_human_turn():
+		_auto_end_timer.stop()
+		_turn_timer.stop()
+		return
+
+	if AUTO_END_TURN and not _has_ready_card():
+		_action_prompt_label.text = "⏳ No wizard can act. Passing the turn..."
+		if _auto_end_timer.is_stopped():
+			_auto_end_timer.start(AUTO_END_DELAY)
+
+	if TURN_TIME_LIMIT > 0.0 and _turn_timer.is_stopped():
+		_turn_timer.start(TURN_TIME_LIMIT)
+
+func _on_auto_end_timeout() -> void:
+	if _is_human_turn() and not _has_ready_card():
+		_on_end_turn_pressed()
+
+func _on_turn_time_up() -> void:
+	if _is_human_turn():
+		_combat_log.add_log("⏰ Time is up for %s!" % _engine.active_player().name)
+		_on_end_turn_pressed()
+
+func _process(_delta: float) -> void:
+	if _turn_timer == null:
+		return
+	_turn_timer_label.visible = not _turn_timer.is_stopped()
+	if _turn_timer_label.visible:
+		_turn_timer_label.text = "⏱ %d" % int(ceil(_turn_timer.time_left))
+
 func _format_synergy_text(player: PlayerState) -> String:
 	var synergies = player.get_synergies()
 	if synergies.size() == 0:
@@ -948,6 +1027,7 @@ func _update_action_panel_state() -> void:
 	var is_human_turn = not _is_intro_playing and ((_engine.active_player_index == 0) or (not _engine.player2.is_ai and _engine.active_player_index == 1))
 	_end_turn_btn.disabled = not is_human_turn or _engine.is_game_over
 	_update_round_spell_button_text()
+	_heal_btn.text = "💚 Generic Heal"
 
 	if not is_human_turn or _engine.is_game_over:
 		_set_action_buttons_enabled(false)
@@ -958,21 +1038,23 @@ func _update_action_panel_state() -> void:
 			_action_prompt_label.text = "✨ Select one of your ready wizards to take action."
 			_set_action_buttons_enabled(false)
 		InputMode.CARD_SELECTED:
-			if _selected_card_ui == null or _selected_card_ui.card_data == null or not _selected_card_ui.card_data.can_act():
+			if _selected_card_ui == null or _selected_card_ui.card_data == null or not _is_selectable(_selected_card_ui.card_data):
 				_current_input_mode = InputMode.IDLE
 				_update_action_panel_state()
 				return
 			var card = _selected_card_ui.card_data
 			_action_prompt_label.text = "🧙 %s selected. Choose an action:" % card.name
-			_attack_btn.disabled = false
+			var ready: bool = card.can_act()
+			_heal_btn.text = "💚 Generic Heal (+%d HP)" % _engine.active_player().heal_amount(card)
+			_attack_btn.disabled = not ready
 			_cancel_action_btn.disabled = false
-			_heal_btn.disabled = _engine.active_player().generic_health_points <= 0
-			_round_spell_btn.disabled = not _engine.active_player().can_use_round_spell()
+			_heal_btn.disabled = not card.can_receive_heal()
+			_round_spell_btn.disabled = not ready or not _engine.active_player().can_use_round_spell()
 
-			_protego_btn.disabled = card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.PROTEGO)["required_potential"]
-			_expelliarmus_btn.disabled = card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.EXPELLIARMUS)["required_potential"]
-			_crucio_btn.disabled = card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.CRUCIO)["required_potential"]
-			_avada_btn.disabled = card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.AVADA_KEDAVRA)["required_potential"]
+			_protego_btn.disabled = not ready or card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.PROTEGO)["required_potential"]
+			_expelliarmus_btn.disabled = not ready or card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.EXPELLIARMUS)["required_potential"]
+			_crucio_btn.disabled = not ready or card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.CRUCIO)["required_potential"]
+			_avada_btn.disabled = not ready or card.cast_potential < SpellCatalog.get_main_spell(GameEnums.SpellType.AVADA_KEDAVRA)["required_potential"]
 		InputMode.TARGETING_ATTACK:
 			_action_prompt_label.text = "🎯 Select an enemy wizard to attack (click the highlighted card):"
 			_set_action_buttons_enabled(false)
@@ -996,6 +1078,10 @@ func _update_action_panel_state() -> void:
 			_action_prompt_label.text = "%s Select a friendly wizard for %s:" % [def["icon"], def["name"]]
 			_set_action_buttons_enabled(false)
 			_cancel_action_btn.disabled = false
+
+# A card can be picked to act, or just to be healed
+func _is_selectable(card: CardInstance) -> bool:
+	return card.can_act() or card.can_receive_heal()
 
 func _set_action_buttons_enabled(enabled: bool) -> void:
 	_attack_btn.disabled = not enabled
@@ -1041,7 +1127,7 @@ func _on_card_clicked(clicked_ui: CardUI) -> void:
 
 	match _current_input_mode:
 		InputMode.IDLE:
-			if is_own and card.can_act():
+			if is_own and _is_selectable(card):
 				if AudioManager.instance != null:
 					AudioManager.instance.play_sfx("card_select")
 				_selected_card_ui = clicked_ui
@@ -1049,7 +1135,7 @@ func _on_card_clicked(clicked_ui: CardUI) -> void:
 				_update_action_panel_state()
 				_update_targeting_highlights()
 		InputMode.CARD_SELECTED:
-			if is_own and card.can_act():
+			if is_own and _is_selectable(card):
 				if AudioManager.instance != null:
 					AudioManager.instance.play_sfx("card_select")
 				_selected_card_ui = clicked_ui
@@ -1088,6 +1174,7 @@ func _on_heal_clicked() -> void:
 		return
 	_engine.execute_generic_heal(_selected_card_ui.card_data)
 	_update_action_panel_state()
+	_update_targeting_highlights()
 
 func _on_round_spell_clicked() -> void:
 	if _selected_card_ui == null or _selected_card_ui.card_data == null or not _selected_card_ui.card_data.can_act():
